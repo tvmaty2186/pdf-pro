@@ -255,8 +255,10 @@ function crearVentana() {
   win.on('unresponsive', () => errores.anotar('lento', 'La ventana dejó de responder'));
   win.webContents.on('render-process-gone', (_e, d) => {
     if (!win || win.isDestroyed() || d?.reason === 'clean-exit') return;
+    const libre = (() => { try { return Math.round(process.getSystemMemoryInfo().free / 1024) + ' MB libres'; } catch { return ''; } })();
+    errores.anotar('ventana', `La ventana se cayó: ${d?.reason || '?'} (código ${d?.exitCode ?? '?'}) · ${libre}`);
     dialog.showMessageBoxSync(win, { type: 'warning', title: 'pdf.pro', message: 'La ventana se cerró por un problema.',
-      detail: 'Puede ser falta de memoria con un documento muy grande. Se vuelve a abrir y vas a poder recuperar los documentos que tenían cambios.' });
+      detail: 'Puede ser falta de memoria con un documento muy grande. Se vuelve a abrir y vas a poder recuperar los documentos que tenían cambios.\n\nSi vuelve a pasar, mandalo desde Ayuda → Enviar informe (contá qué estabas haciendo).' });
     interfazLista = false; win.reload();
   });
   win.webContents.on('did-finish-load', () => {
