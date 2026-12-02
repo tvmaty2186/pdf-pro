@@ -1,0 +1,60 @@
+# Publica una versión nueva de pdf.pro sin usar la PC: arma el instalador en Windows (npm run dist) y lo sube a
+# github.com/tvmaty2186/pdf-pro-versiones con publicar-version.sh, igual que a mano. Allá otra Action lo publica y el
+# programa lo encuentra en Ayuda → Buscar actualizaciones.
+# Se dispara sola cuando llega a main un package.json con una versión que todavía no está publicada, o a mano desde Actions.
+# Necesita dos secretos del repositorio: PDFPRO_CLAVE_ERRORES (el mismo de la tienda) y PDFPRO_VERSIONES_TOKEN
+# (clave fina de GitHub con permiso "Contents: Read and write" y "Actions: Read and write" sobre pdf-pro-versiones).
+name: Publicar versión
+on:
+  push:
+    branches: [main]
+    paths: ['package.json']
+  workflow_dispatch:
+    inputs:
+      notas:
+        description: 'Qué cambió en esta versión (si queda vacío se usa el título del último cambio)'
+        required: false
+concurrency: publicar
+jobs:
+  publicar:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ secrets.PDFPRO_VERSIONES_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 30
+      - name: ¿Hay una versión nueva?
+        id: version
+        run: |
+          [ -n "$GH_TOKEN" ] || { echo "::error::Falta el secreto PDFPRO_VERSIONES_TOKEN (clave para escribir en pdf-pro-versiones)."; exit 1; }
+          v=$(node -p "require('./package.json').version")
+          publicada=$(gh api repos/tvmaty2186/pdf-pro-versiones/releases/latest --jq .tag_name 2>/dev/null || true)
+          echo "Versión del programa: $v. Publicada: ${publicada:-ninguna}."
+          if [ "v$v" = "$publicada" ] && [ "${{ github.event_name }}" != "workflow_dispatch" ]; then echo "nueva=no" >> "$GITHUB_OUTPUT"; else echo "nueva=si" >> "$GITHUB_OUTPUT"; fi
+          echo "v=$v" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        if: steps.version.outputs.nueva == 'si'
+        with:
+          node-version: 22
+      - if: steps.version.outputs.nueva == 'si'
+        run: npm ci
+      - name: Armar el instalador
+        if: steps.version.outputs.nueva == 'si'
+        run: npm run dist
+        env:
+          PDFPRO_CLAVE_ERRORES: ${{ secrets.PDFPRO_CLAVE_ERRORES }}
+      - name: Subir a pdf-pro-versiones
+        if: steps.version.outputs.nueva == 'si'
+        env:
+          NOTAS: ${{ github.event.inputs.notas }}
+        run: |
+          git config --global user.name "pdf.pro"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git clone -q "https://x-access-token:${GH_TOKEN}@github.com/tvmaty2186/pdf-pro-versiones.git" ../pdf-pro-versiones
+          notas="${NOTAS:-$(git log -1 --no-merges --format=%s)}"
+          ./publicar-version.sh "$notas"
