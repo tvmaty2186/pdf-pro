@@ -255,8 +255,10 @@ function crearVentana() {
   win.on('unresponsive', () => errores.anotar('lento', 'La ventana dejó de responder'));
   win.webContents.on('render-process-gone', (_e, d) => {
     if (!win || win.isDestroyed() || d?.reason === 'clean-exit') return;
+    const libre = (() => { try { return Math.round(process.getSystemMemoryInfo().free / 1024) + ' MB libres'; } catch { return ''; } })();
+    errores.anotar('ventana', `La ventana se cayó: ${d?.reason || '?'} (código ${d?.exitCode ?? '?'}) · ${libre}`);
     dialog.showMessageBoxSync(win, { type: 'warning', title: 'pdf.pro', message: 'La ventana se cerró por un problema.',
-      detail: 'Puede ser falta de memoria con un documento muy grande. Se vuelve a abrir y vas a poder recuperar los documentos que tenían cambios.' });
+      detail: 'Puede ser falta de memoria con un documento muy grande. Se vuelve a abrir y vas a poder recuperar los documentos que tenían cambios.\n\nSi vuelve a pasar, mandalo desde Ayuda → Enviar informe (contá qué estabas haciendo).' });
     interfazLista = false; win.reload();
   });
   win.webContents.on('did-finish-load', () => {
@@ -553,7 +555,7 @@ ipcMain.handle('ocr', async (_e, png) => {
 });
 
 // ---- Asistente (la mascota con Claude): ver asistente.js ----
-require('./asistente.js').registrar(ipcMain, () => prefs);
+require('./asistente.js').registrar(ipcMain, () => prefs, motor);
 // ---- IA sin internet (modelo local en un proceso aparte: ia-local.js) ----
 require('./ia-local-cliente')(errores).registrar(ipcMain);
 require('./fuentes.js').registrar(ipcMain);
@@ -680,7 +682,9 @@ ipcMain.handle('papelesImpresora', async (_e, nombre) => {
   if (lista.length) papelesCache.set(nombre, lista);
   return lista;
 });
-// Recibe las hojas ya dibujadas (JPG) y las imprime desde una ventana oculta, una hoja por página del papel elegido
+// Recibe las hojas ya armadas (JPG, cada una del tamaño del papel) y las imprime desde una ventana oculta, una por hoja.
+// Hoja horizontal: el papel va con su medida de siempre (angosto × largo) y la impresora lo acuesta (landscape); la página
+// de la ventana mide largo × angosto, así cada imagen cae justa
 ipcMain.handle('imprimir', async (_e, t) => {
   const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'pdfpro-imp-'));
   const mm = v => (+v).toFixed(2) + 'mm';
@@ -699,7 +703,8 @@ img { display: block }</style>${partes.join('')}`;
     await fs.promises.writeFile(path.join(dir, 'imprimir.html'), html);
     const w = new BrowserWindow({ show: false, webPreferences: { sandbox: true, javascript: false } });
     await w.loadFile(path.join(dir, 'imprimir.html'));
-    const micras = { width: Math.round(t.papel.w * 1000), height: Math.round(t.papel.h * 1000) };
+    const corto = Math.min(t.papel.w, t.papel.h), largo = Math.max(t.papel.w, t.papel.h), horizontal = t.papel.w > t.papel.h;
+    const micras = { width: Math.round(corto * 1000), height: Math.round(largo * 1000) };
     // Solo para pruebas de desarrollo: guarda en PDF en lugar de imprimir
     if (process.env.PDFPRO_IMPRIMIR_PDF) {
       fs.writeFileSync(process.env.PDFPRO_IMPRIMIR_PDF, await w.webContents.printToPDF({ preferCSSPageSize: true, printBackground: true, margins: { marginType: 'none' } }));
@@ -708,7 +713,7 @@ img { display: block }</style>${partes.join('')}`;
     const r = await new Promise(res => w.webContents.print({
       silent: true, deviceName: t.impresora, copies: Math.max(1, Math.min(99, t.copias | 0)), collate: !!t.intercalar,
       color: !!t.color, duplexMode: ['simplex', 'longEdge', 'shortEdge'].includes(t.dobleFaz) ? t.dobleFaz : 'simplex',
-      landscape: false, pageSize: micras, margins: { marginType: 'none' }, printBackground: true
+      landscape: horizontal, pageSize: micras, margins: { marginType: 'none' }, printBackground: true
     }, (ok, error) => res({ ok, error })));
     setTimeout(() => w.destroy(), 2000);
     return r;

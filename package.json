@@ -26,6 +26,7 @@
       "motor.js",
       "motor-cliente.js",
       "motor-trabajos.js",
+      "herramientas/**",
       "clave-errores.json",
       "src/**",
       "build/icon.png",
