@@ -1,7 +1,7 @@
 #!/bin/sh
 # Sube el instalador recién armado (npm run dist) a github.com/tvmaty2186/pdf-pro-versiones.
 # Allá una GitHub Action lo junta y publica la versión; el programa la encuentra en Ayuda → Buscar actualizaciones.
-# Uso: ./publicar-version.sh "Qué cambió en esta versión"
+# Uso: ./publicar-version.sh "Qué cambió en esta versión"   (o sin la PC: Actions → Publicar versión, ver .github/workflows/publicar.yml)
 set -e
 v=$(node -p "require('./package.json').version")
 dest=../pdf-pro-versiones
