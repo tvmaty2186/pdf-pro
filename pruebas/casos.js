@@ -59,6 +59,7 @@ const cambiarPalabra = (nombre, pdf, viejo, nuevo) => ({
   }
 });
 
+let salidaImpresion = null; // la usa la prueba de imprimir (el PDF que sale en vez de ir a la impresora)
 const casos = [
   cambiarPalabra('simple', '1-simple.pdf', 'jueves', 'martes'),
   cambiarPalabra('fuentes-incrustadas', '2-fuentes.pdf', 'lunes', 'nunca'),
@@ -67,6 +68,8 @@ const casos = [
   cambiarPalabra('texto-partido', '5-partido.pdf', 'revisó', 'mostró'),
   cambiarPalabra('hoja-girada', '9-girada.pdf', 'jueves', 'martes'),
   cambiarPalabra('hoja-recortada', '10-recortada.pdf', 'jueves', 'martes'),
+  // plano de AutoCAD (letras dibujadas + texto invisible): se edita como un escaneo, tapando lo dibujado
+  cambiarPalabra('plano-autocad', '15-dibujado.pdf', 'Funcional', 'Operativo'),
   {
     nombre: 'tapado-y-codigo-de-barras', pdf: '6-tapado.pdf',
     js: `const pars = await parrafos(); return pars.map(x => [x.reflow, x.lineas.map(l => l.texto).join(' ')]);`,
@@ -542,6 +545,52 @@ const casos = [
       if (ppp !== 300) return 'el JPG no dice 300 ppp: ' + ppp;
       if (!r.tam.includes(String(esperadoAncho))) return 'el diálogo no muestra el tamaño en píxeles: ' + r.tam;
       fs.rmSync(carpeta, { recursive: true, force: true });
+      return null;
+    }
+  },
+  {
+    // el asistente revisa la planilla abierta y arma abril (con una IA de mentira que pide las herramientas en orden)
+    nombre: 'asistente-planilla', pdf: '14-planilla.pdf', tiempo: 120000,
+    antes: () => ({ PDFPRO_CHARLA_FALSA: JSON.stringify([
+      { stop_reason: 'tool_use', content: [{ type: 'tool_use', name: 'revisar_planilla', input: {} }] },
+      { stop_reason: 'tool_use', content: [{ type: 'tool_use', name: 'armar_planilla', input: { mes: '2026-04', feriados: [2, 3] } }] },
+      { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Listo, revisala en la pestaña nueva.' }] }]) }),
+    js: `pdfproPrueba.mascota.alternar(true); await w(800);
+      await pdfproPrueba.mascota.enviar('Pasá esta planilla a abril.');
+      for (let i = 0; i < 80 && pdfproPrueba.estado.pestanas.length < 2; i++) await w(250);
+      const nueva = pdfproPrueba.estado.pestanas[1];
+      const textos = nueva ? (await window.pdfpro.paginaParrafos(nueva.datos, 1)).parrafos.flatMap(x => x.lineas.map(l => l.texto)) : [];
+      return { pestanas: pdfproPrueba.estado.pestanas.length, nombre: nueva?.nombre, abril: textos.some(t => /ABRIL 2026/.test(t)) };`,
+    revisar(r) {
+      if (r.pestanas !== 2) return 'no se abrió la planilla nueva en otra pestaña (' + r.pestanas + ')';
+      if (!/Abril 2026/.test(r.nombre || '')) return 'la pestaña nueva se llama ' + r.nombre;
+      if (!r.abril) return 'la planilla nueva no dice ABRIL 2026';
+      return null;
+    }
+  }
+  ,{
+    // imprimir: 2 páginas por hoja, hoja horizontal, orden inverso, pie (sale a PDF en vez de a la impresora)
+    nombre: 'imprimir-varias-por-hoja', pdf: '7-desborde.pdf',
+    antes: () => { salidaImpresion = require('path').join(require('os').tmpdir(), `pdfpro-impreso-${process.pid}.pdf`); require('fs').rmSync(salidaImpresion, { force: true }); return { PDFPRO_IMPRIMIR_PDF: salidaImpresion }; },
+    js: `pdfproPrueba.imprimir(); for (let i = 0; i < 40 && !document.querySelector('dialog.imprimir'); i++) await w(250); await w(1200);
+      const d = document.querySelector('dialog.imprimir'), cambiar = c => c.dispatchEvent(new Event('change', { bubbles: true }));
+      const select = t => [...d.querySelectorAll('.imp-fila')].find(f => f.textContent.startsWith(t)).querySelector('select');
+      const s = select('Por hoja'); s.value = '2'; cambiar(s);
+      const h = d.querySelector('input[name=imp-ori][value=horizontal]'); h.checked = true; cambiar(h);
+      for (const t of [/orden inverso/, /Pie con/]) { const c = [...d.querySelectorAll('.casilla')].find(x => t.test(x.textContent)).querySelector('input'); c.checked = true; cambiar(c); }
+      await w(1500);
+      const resumen = d.querySelector('.imp-resumen').textContent, nav = d.querySelector('.imp-nav').textContent;
+      const b = [...d.querySelectorAll('button')].find(x => x.textContent === 'Imprimir'); b.disabled = false; b.click();
+      for (let i = 0; i < 60 && document.querySelector('dialog.imprimir'); i++) await w(250);
+      return { resumen, nav, cerro: !document.querySelector('dialog.imprimir') };`,
+    revisar(r) {
+      if (!/2 páginas en 1 hoja · horizontal · 29,7 × 21 cm/.test(r.resumen)) return 'el resumen no dice 2 páginas en 1 hoja horizontal: ' + r.resumen;
+      if (!/páginas 2, 1/.test(r.nav)) return 'no quedó en orden inverso: ' + r.nav;
+      if (!r.cerro) return 'el diálogo no terminó de imprimir';
+      const t = require('fs').readFileSync(salidaImpresion).toString('latin1');
+      const cajas = [...t.matchAll(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)/g)].map(m => [+m[1], +m[2]]);
+      if (cajas.length !== 1) return 'esperaba 1 hoja impresa y salieron ' + cajas.length;
+      if (!(cajas[0][0] > 830 && cajas[0][0] < 850 && cajas[0][1] > 590 && cajas[0][1] < 600)) return 'la hoja impresa no es A4 horizontal: ' + cajas[0];
       return null;
     }
   }
