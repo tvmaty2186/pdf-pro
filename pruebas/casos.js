@@ -473,6 +473,77 @@ const casos = [
       if (r.vacio !== '' || r.bloques) return 'una imagen en blanco dio texto: ' + r.vacio;
       return null;
     }
+  },
+  {
+    // Unir los documentos abiertos: abre un segundo PDF, deja los dos tildados, los da vuelta de orden y los une en una
+    // pestaña nueva sin tocar los originales
+    nombre: 'unir-abiertas', pdf: '1-simple.pdf',
+    js: `await w(800); await pdfproPrueba.abrirRutas([P().ruta.replace(/[^\\\\/]+$/, '3-tablas.pdf')]);
+      for (let i = 0; i < 40 && !pdfproPrueba.estado.pestanas[1]?.visor?.doc; i++) await w(250);
+      const [a, b] = pdfproPrueba.estado.pestanas, esperadas = a.visor.total + b.visor.total;
+      const unir = pdfproPrueba.unirAbiertas(); await w(500);
+      const filas = [...document.querySelectorAll('dialog[open] .unir-fila')];
+      filas[1].querySelector('button[title=Subir]').click(); await w(100);
+      const orden = [...document.querySelectorAll('dialog[open] .unir-nombre')].map(x => x.textContent);
+      document.querySelector('dialog[open] .btn-primario').click(); await unir;
+      for (let i = 0; i < 40 && pdfproPrueba.estado.pestanas.length < 3; i++) await w(250);
+      const n = pdfproPrueba.estado.pestanas[2];
+      for (let i = 0; i < 40 && !n?.visor?.doc; i++) await w(250);
+      const primera = (await n.visor.doc.getPage(1).then(p => p.getTextContent())).items.map(x => x.str).join(' ');
+      const tablas = (await b.visor.doc.getPage(1).then(p => p.getTextContent())).items.map(x => x.str).join(' ');
+      return { filas: filas.length, orden, esperadas, total: n?.visor?.total, nombre: n?.nombre, igualPrimera: primera === tablas, originales: [a.visor.total, b.visor.total] };`,
+    revisar(r) {
+      if (r.filas !== 2) return 'la lista no muestra los 2 documentos abiertos: ' + r.filas;
+      if (!/3-tablas/.test(r.orden[0])) return 'la flecha no cambió el orden: ' + r.orden;
+      if (r.total !== r.esperadas) return `el PDF unido tiene ${r.total} páginas y debían ser ${r.esperadas}`;
+      if (!r.igualPrimera) return 'la primera página del unido no es la del documento que se subió';
+      return null;
+    }
+  },
+  {
+    // Guardar como imágenes: elige JPG en calidad alta (300 ppp) y "Algunas" páginas; quedan en la carpeta con el
+    // tamaño en píxeles que corresponde a 300 ppp y sin pisar archivos que ya estaban
+    nombre: 'exportar-imagenes', pdf: '11-cascada.pdf',
+    antes() {
+      const path = require('path'), os = require('os'), fs = require('fs');
+      const carpeta = path.join(os.tmpdir(), 'pdfpro-prueba-imagenes');
+      fs.rmSync(carpeta, { recursive: true, force: true }); fs.mkdirSync(carpeta);
+      fs.writeFileSync(path.join(carpeta, '11-cascada - página 1.jpg'), 'ya estaba');
+      return { PDFPRO_CARPETA: carpeta };
+    },
+    js: `await w(800); const total = P().visor.total;
+      const pg = await P().visor.doc.getPage(1), v = pg.getViewport({ scale: 1, rotation: pg.rotate });
+      const hacer = pdfproPrueba.exportarImagenes(); await w(500);
+      const [formato, calidad, paginas] = document.querySelectorAll('dialog[open] select');
+      formato.value = 'jpg'; formato.dispatchEvent(new Event('change'));
+      calidad.value = 'alta'; calidad.dispatchEvent(new Event('change'));
+      paginas.value = 'rango'; paginas.dispatchEvent(new Event('change'));
+      document.querySelector('dialog[open] input[placeholder^="Por ejemplo"]').value = '1-2';
+      const tam = document.querySelector('dialog[open] .pref-seccion > p.sutil').textContent;
+      document.querySelector('dialog[open] .btn-primario').click(); await hacer;
+      return { total, ancho: v.width, alto: v.height, tam, aviso: document.querySelector('#aviso').textContent };`,
+    revisar(r) {
+      const path = require('path'), os = require('os'), fs = require('fs');
+      const carpeta = path.join(os.tmpdir(), 'pdfpro-prueba-imagenes');
+      const archivos = fs.readdirSync(carpeta).sort();
+      if (!/Listo/.test(r.aviso)) return 'no terminó bien: ' + r.aviso;
+      const esperados = ['11-cascada - página 1 (2).jpg', '11-cascada - página 1.jpg', '11-cascada - página 2.jpg'];
+      if (r.total >= 10) return 'el caso espera un PDF de menos de 10 páginas';
+      if (JSON.stringify(archivos) !== JSON.stringify(esperados)) return 'archivos: ' + JSON.stringify(archivos);
+      if (fs.readFileSync(path.join(carpeta, '11-cascada - página 1.jpg'), 'utf8') !== 'ya estaba') return 'pisó un archivo que ya estaba';
+      const jpg = fs.readFileSync(path.join(carpeta, '11-cascada - página 2.jpg'));
+      if (jpg[0] !== 0xff || jpg[1] !== 0xd8) return 'no es un JPG';
+      // tamaño en píxeles: marcador SOF0/SOF2
+      let i = 2, ancho = 0, alto = 0, ppp = 0;
+      if (jpg.toString('latin1', 6, 11) === 'JFIF\0') ppp = jpg.readUInt16BE(14);
+      while (i < jpg.length) { const m = jpg[i + 1], largo = jpg.readUInt16BE(i + 2); if (m === 0xc0 || m === 0xc2) { alto = jpg.readUInt16BE(i + 5); ancho = jpg.readUInt16BE(i + 7); break; } i += 2 + largo; }
+      const esperadoAncho = Math.floor(r.ancho * 300 / 72);
+      if (Math.abs(ancho - esperadoAncho) > 2) return `la imagen mide ${ancho}×${alto} y a 300 ppp debía tener ${esperadoAncho} de ancho`;
+      if (ppp !== 300) return 'el JPG no dice 300 ppp: ' + ppp;
+      if (!r.tam.includes(String(esperadoAncho))) return 'el diálogo no muestra el tamaño en píxeles: ' + r.tam;
+      fs.rmSync(carpeta, { recursive: true, force: true });
+      return null;
+    }
   }
 ];
 module.exports = casos;

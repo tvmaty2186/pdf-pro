@@ -774,3 +774,16 @@ body { grid-template-rows: var(--alto-barra-titulo) auto auto 1fr 30px; }
 .ia-local-barra { width: 100%; height: 8px; accent-color: var(--marca-rojo); margin: var(--esp-2) 0; }
 .ia-local-acciones { margin-top: var(--esp-2); }
 .ocr-area-texto { width: 100%; height: auto !important; min-height: 120px; padding: var(--esp-2); text-align: left; font: inherit; line-height: 1.5; resize: vertical; }
+/* Unir los documentos abiertos */
+.unir-lista { display: grid; gap: 2px; max-height: 50vh; overflow: auto; margin-bottom: var(--esp-2); }
+.unir-fila { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: var(--esp-1); padding: 2px 4px; border-radius: 6px; }
+.unir-fila:hover { background: var(--fondo-sutil-hover); }
+.unir-fila input { accent-color: var(--marca-acento); }
+.unir-fila label { display: flex; align-items: center; gap: var(--esp-2); min-width: 0; cursor: pointer; font-size: var(--texto-s); }
+.unir-fila .unir-nombre { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.unir-fila small { flex: none; }
+.unir-fila.fuera .unir-nombre { opacity: .5; text-decoration: line-through; }
+.unir-cuenta { margin: 0; }
+/* Guardar como imágenes */
+.exp-rango { display: flex; align-items: center; gap: var(--esp-2); }
+.exp-rango input { flex: 1; accent-color: var(--marca-acento); }

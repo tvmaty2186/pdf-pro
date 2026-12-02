@@ -458,6 +458,7 @@ ipcMain.handle('exportar', async (_e, tipo, datos, ruta) => {
 ipcMain.handle('office-a-pdf', async (_e, ruta) => require('./convertir.js').officeAPdf(permitido(ruta, EXT_OFFICE)));
 ipcMain.handle('abrir-con-sistema', (_e, ruta) => shell.openPath(permitido(ruta, ['pdf', ...EXT_OFFICE])));
 ipcMain.handle('elegir-carpeta', async (_e, carpeta) => {
+  if (process.env.PDFPRO_CARPETA) return process.env.PDFPRO_CARPETA; // solo en las pruebas automáticas
   const r = await dialog.showOpenDialog(win, { title: 'Elegir carpeta', defaultPath: carpeta || app.getPath('documents'), properties: ['openDirectory', 'createDirectory'] });
   return r.canceled ? null : r.filePaths[0];
 });
@@ -472,6 +473,30 @@ ipcMain.handle('ruta-libre', (_e, carpeta, nombre) => {
   while (fs.existsSync(ruta)) ruta = path.join(carpeta, `${base} (${n++}).pdf`);
   return ruta;
 });
+// Guardar una página como imagen (PNG o JPG) en la carpeta elegida, sin pisar archivos que ya estén.
+// En el PNG se anota la resolución (ppp) para que al imprimirlo o pegarlo en Word salga del tamaño real.
+ipcMain.handle('guardar-imagen', async (_e, carpeta, nombre, formato, datos, ppp) => {
+  if (!path.isAbsolute(String(carpeta)) || !(await fs.promises.stat(carpeta)).isDirectory()) throw new Error('Carpeta no válida.');
+  if (!['png', 'jpg'].includes(formato)) throw new Error('Formato de imagen no válido.');
+  const base = path.basename(String(nombre)).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim() || 'Imagen';
+  let ruta = path.join(carpeta, `${base}.${formato}`), n = 2;
+  while (fs.existsSync(ruta)) ruta = path.join(carpeta, `${base} (${n++}).${formato}`);
+  let buf = Buffer.from(datos);
+  if (formato === 'png' && ppp > 0) buf = pngConPpp(buf, ppp);
+  else if (formato === 'jpg' && ppp > 0 && buf[0] === 0xff && buf[1] === 0xd8 && buf.toString('latin1', 6, 11) === 'JFIF\0') {
+    buf[13] = 1; buf.writeUInt16BE(Math.round(ppp), 14); buf.writeUInt16BE(Math.round(ppp), 16); // densidad en puntos por pulgada
+  }
+  await fs.promises.writeFile(ruta, buf, { flag: 'wx' });
+  return { ruta, nombre: path.basename(ruta) };
+});
+// Agrega el bloque pHYs (resolución) a un PNG, justo después del encabezado IHDR
+function pngConPpp(png, ppp) {
+  if (png.readUInt32BE(0) !== 0x89504e47 || png.toString('latin1', 12, 16) !== 'IHDR') return png;
+  const fin = 8 + 8 + png.readUInt32BE(8) + 4, ppm = Math.round(ppp / 0.0254);
+  const cuerpo = Buffer.alloc(13); cuerpo.write('pHYs', 0, 'latin1'); cuerpo.writeUInt32BE(ppm, 4); cuerpo.writeUInt32BE(ppm, 8); cuerpo[12] = 1;
+  const trozo = Buffer.alloc(21); trozo.writeUInt32BE(9, 0); cuerpo.copy(trozo, 4); trozo.writeUInt32BE(require('zlib').crc32(cuerpo) >>> 0, 17);
+  return Buffer.concat([png.subarray(0, fin), trozo, png.subarray(fin)]);
+}
 ipcMain.handle('abrir-carpeta', async (_e, carpeta) => {
   if (!path.isAbsolute(String(carpeta)) || !(await fs.promises.stat(carpeta)).isDirectory()) throw new Error('Carpeta no válida.');
   return shell.openPath(carpeta);

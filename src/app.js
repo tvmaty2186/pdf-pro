@@ -2,6 +2,7 @@
 import { Visor } from './visor.js';
 import { icono } from './iconos.js';
 import * as ops from './paginas.js';
+import * as pdfjs from '../node_modules/pdfjs-dist/build/pdf.min.mjs';
 import { Organizador, extraerPaginas, separarDocumento, textoRango } from './organizar.js';
 import { Firmas, pintarFirmas } from './firmas.js';
 import { Comentarios, pintarComentarios, TIPOS, COLORES, esMarca, hoy } from './comentarios.js';
@@ -448,6 +449,129 @@ async function unirVarios() {
     aviso(`Se unieron ${rutas.length} PDF. Revisá el orden y guardalo (Ctrl+S).`);
   } catch (e) { mostrarError(e); }
 }
+// Unir las pestañas abiertas en un PDF nuevo: se eligen cuáles y en qué orden. Va cada una como se ve ahora
+// (con lo rellenado, firmas y comentarios, aunque no esté guardada); los documentos abiertos no cambian.
+async function unirAbiertas() {
+  const abiertas = estado.pestanas.filter(p => p.visor?.doc);
+  if (abiertas.length < 2) return aviso('Para unir hacen falta dos o más PDF abiertos. Abrí los que quieras juntar (Ctrl+O) y volvé a intentar.', true);
+  const orden = [...abiertas], fuera = new Set();
+  const lista = el('div', { class: 'unir-lista' });
+  const cuenta = el('p', { class: 'sutil unir-cuenta' });
+  const dibujar = () => {
+    lista.replaceChildren(...orden.map((p, i) => el('div', { class: 'unir-fila' + (fuera.has(p) ? ' fuera' : '') },
+      el('label', {},
+        el('input', { type: 'checkbox', checked: !fuera.has(p), onchange: e => { e.target.checked ? fuera.delete(p) : fuera.add(p); dibujar(); } }),
+        el('span', { class: 'unir-nombre', title: p.ruta || p.nombre }, `${i + 1}. ${p.nombre}`),
+        el('small', { class: 'sutil' }, p.visor.total === 1 ? '1 página' : `${p.visor.total} páginas`)),
+      el('button', { class: 'btn-icono', title: 'Subir', 'aria-label': 'Subir', html: icono.arriba, disabled: i === 0,
+        onclick: () => { [orden[i - 1], orden[i]] = [orden[i], orden[i - 1]]; dibujar(); } }),
+      el('button', { class: 'btn-icono', title: 'Bajar', 'aria-label': 'Bajar', html: icono.abajo, disabled: i === orden.length - 1,
+        onclick: () => { [orden[i + 1], orden[i]] = [orden[i], orden[i + 1]]; dibujar(); } }))));
+    const elegidas = orden.filter(p => !fuera.has(p));
+    const hojas = elegidas.reduce((s, p) => s + p.visor.total, 0);
+    cuenta.textContent = `Se van a unir ${elegidas.length} documentos (${hojas} páginas en total).`;
+  };
+  dibujar();
+  const r = await dialogo({ titulo: 'Unir los documentos abiertos', texto: 'Elegí cuáles van y en qué orden (con las flechas). Se crea un PDF nuevo; los abiertos quedan como están.',
+    contenido: el('div', {}, lista, cuenta), clase: 'dialogo-ancho',
+    validar: () => orden.filter(p => !fuera.has(p)).length < 2 ? 'Elegí al menos dos documentos.' : null,
+    botones: [{ t: 'Cancelar', v: null }, { t: 'Unir', v: 'si', primario: true }] });
+  if (!r) return;
+  const elegidas = orden.filter(p => !fuera.has(p));
+  document.body.classList.add('ocupado');
+  aviso(`Uniendo ${elegidas.length} documentos…`);
+  try {
+    const bytes = await ops.unirVarios(await Promise.all(elegidas.map(p => completo(p))));
+    const p = await nuevaPestana(new Uint8Array(bytes), { nombre: 'Documentos unidos.pdf', guardada: false });
+    p.carpeta = elegidas.find(x => x.carpeta)?.carpeta || null;
+    aviso(`Listo: se unieron ${elegidas.length} documentos en uno nuevo. Guardalo con Ctrl+S.`);
+  } catch (e) { mostrarError(e); }
+  finally { document.body.classList.remove('ocupado'); }
+}
+
+// Guardar las páginas como imágenes (PNG o JPG) en una carpeta, con la calidad elegida.
+// Cada página se dibuja con pdf.js como se ve en pantalla: con lo rellenado, firmas y comentarios.
+const PDFJS_BASE = new URL('../node_modules/pdfjs-dist/', import.meta.url).href;
+const CALIDADES = { baja: { ppp: 72, t: 'Baja (72 ppp): liviana, para ver en pantalla o mandar por WhatsApp' },
+  media: { ppp: 150, t: 'Media (150 ppp): buena para la mayoría de los usos' },
+  alta: { ppp: 300, t: 'Alta (300 ppp): para imprimir' },
+  maxima: { ppp: 600, t: 'Máxima (600 ppp): mucho detalle, archivos pesados' } };
+async function exportarImagenes() {
+  const p = estado.activa; if (!p?.visor?.doc || estado.ocupado) return;
+  const total = p.visor.total, actual = p.visor.actual || 1, pref = estado.prefs.exportarImagen || {};
+  const sel = (opciones, v) => el('select', { class: 'campo' }, ...opciones.map(([k, t]) => el('option', { value: k, selected: k === v }, t)));
+  const fila = (t, c) => el('div', { class: 'pref-fila' }, el('span', {}, t), c);
+  const cFormato = sel([['png', 'PNG (sin pérdida, ideal para texto)'], ['jpg', 'JPG (más liviano, ideal para fotos)']], pref.formato || 'png');
+  const cCalidad = sel(Object.entries(CALIDADES).map(([k, c]) => [k, c.t]), pref.calidad || 'media');
+  const cPpp = el('input', { class: 'campo', type: 'number', min: 36, max: 1200, step: 1, value: pref.ppp || 200, style: 'width:90px' });
+  cCalidad.append(el('option', { value: 'otra', selected: pref.calidad === 'otra' }, 'Elegir los ppp a mano…'));
+  const fPpp = fila('Puntos por pulgada (ppp)', cPpp);
+  const cJpg = el('input', { type: 'range', min: 50, max: 100, step: 1, value: pref.jpg || 90 });
+  const vJpg = el('span', { class: 'sutil' }, (pref.jpg || 90) + ' %');
+  cJpg.oninput = () => { vJpg.textContent = cJpg.value + ' %'; };
+  const fJpg = fila('Compresión JPG (más alto, mejor se ve)', el('div', { class: 'exp-rango' }, cJpg, vJpg));
+  const cPaginas = sel([['todas', `Todas (${total})`], ['actual', `Solo la actual (${actual})`], ['rango', 'Algunas…']], 'todas');
+  const cRango = el('input', { class: 'campo', placeholder: 'Por ejemplo: 1-3, 5', style: 'text-align:left' });
+  const fRango = fila('Cuáles', cRango);
+  const tam = el('p', { class: 'sutil' });
+  const ppp = () => cCalidad.value === 'otra' ? Math.max(36, Math.min(1200, +cPpp.value || 150)) : CALIDADES[cCalidad.value].ppp;
+  const actualizar = () => {
+    fPpp.hidden = cCalidad.value !== 'otra';
+    fJpg.hidden = cFormato.value !== 'jpg';
+    fRango.hidden = cPaginas.value !== 'rango';
+    // tamaño en píxeles de la página actual, para que se entienda qué significa cada calidad
+    const pg = p.visor.paginas[actual - 1], v = pg?.vista;
+    if (v) { const k = ppp() / 72 / v.scale; tam.textContent = `Cada hoja como esta queda de unos ${Math.round(v.width * k)} × ${Math.round(v.height * k)} píxeles.`; }
+  };
+  for (const c of [cFormato, cCalidad, cPaginas]) c.onchange = actualizar;
+  cPpp.oninput = actualizar;
+  actualizar();
+  const contenido = el('div', { class: 'pref-seccion' }, fila('Formato', cFormato), fila('Calidad', cCalidad), fPpp, fJpg, fila('Páginas', cPaginas), fRango, tam);
+  const r = await dialogo({ titulo: 'Guardar como imágenes', texto: 'Cada página se guarda como una imagen aparte, en la carpeta que elijas.', contenido, clase: 'dialogo-ancho',
+    validar: () => { if (cPaginas.value !== 'rango') return null; try { ops.leerRangos(cRango.value, total); return null; } catch (e) { return e.message; } },
+    botones: [{ t: 'Cancelar', v: null }, { t: 'Elegir carpeta y guardar', v: 'si', primario: true }] });
+  if (!r) return;
+  const formato = cFormato.value, calidadJpg = +cJpg.value / 100, resolucion = ppp();
+  const paginas = cPaginas.value === 'actual' ? [actual] : cPaginas.value === 'rango' ? [...new Set(ops.leerRangos(cRango.value, total).flat())].map(i => i + 1) : [...Array(total).keys()].map(i => i + 1);
+  estado.prefs.exportarImagen = { formato, calidad: cCalidad.value, ppp: resolucion, jpg: +cJpg.value };
+  api.guardarPref('exportarImagen', estado.prefs.exportarImagen);
+  const carpeta = await api.elegirCarpeta(p.carpeta);
+  if (!carpeta) return;
+  const base = p.nombre.replace(/\.pdf$/i, '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim() || 'Documento';
+  const digitos = String(total).length;
+  estado.ocupado = true; document.body.classList.add('ocupado');
+  let hechas = 0, achicada = false, ultima = null, doc = p.visor.doc, propio = null;
+  try {
+    // lo rellenado en los casilleros todavía no está en los bytes: se arma una copia con los valores (como al imprimir)
+    if (Object.keys(p.campos || {}).length) doc = propio = await pdfjs.getDocument({ data: (await ops.ponerCampos(p.datos, p.campos)).slice(), isEvalSupported: false,
+      cMapUrl: PDFJS_BASE + 'cmaps/', cMapPacked: true, standardFontDataUrl: PDFJS_BASE + 'standard_fonts/' }).promise;
+    for (const n of paginas) {
+      aviso(`Guardando imágenes… ${hechas + 1} de ${paginas.length}`);
+      const pagina = await doc.getPage(n);
+      let escala = resolucion / 72;
+      const v1 = pagina.getViewport({ scale: 1, rotation: pagina.rotate });
+      // el navegador no dibuja lienzos gigantes: se limita a 16000 píxeles por lado y ~200 millones en total
+      const lim = Math.min(1, 16000 / (v1.width * escala), 16000 / (v1.height * escala), Math.sqrt(2e8 / (v1.width * v1.height * escala * escala)));
+      if (lim < 1) { escala *= lim; achicada = true; }
+      const vista = pagina.getViewport({ scale: escala, rotation: v1.rotation });
+      const c = el('canvas', { width: Math.floor(vista.width), height: Math.floor(vista.height) }), g = c.getContext('2d', { alpha: formato === 'png' });
+      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+      await pagina.render({ canvasContext: g, viewport: vista }).promise;
+      pintarComentarios(g, p.comentarios.filter(x => x.n === n), vista, { notas: false });
+      await pintarFirmas(g, p.firmas.filter(x => x.n === n), vista);
+      const datos = await new Promise((res, rej) => c.toBlob(async b => b ? res(new Uint8Array(await b.arrayBuffer())) : rej(new Error('La imagen de la página ' + n + ' quedó demasiado grande. Probá con menos calidad.')),
+        formato === 'png' ? 'image/png' : 'image/jpeg', calidadJpg));
+      c.width = c.height = 0; // libera la memoria del lienzo enseguida
+      const nombre = paginas.length === 1 && total === 1 ? base : `${base} - página ${String(n).padStart(digitos, '0')}`;
+      ultima = await api.guardarImagen(carpeta, nombre, formato, datos, resolucion);
+      hechas++;
+    }
+    const msg = hechas === 1 ? `Listo: se guardó ${ultima.nombre}` : `Listo: se guardaron ${hechas} imágenes en la carpeta`;
+    aviso(msg + (achicada ? ' (alguna hoja era muy grande y se guardó con menos ppp).' : '.'), false, { t: hechas === 1 ? 'Mostrar' : 'Abrir la carpeta', f: () => hechas === 1 ? api.mostrarEnCarpeta(ultima.ruta) : api.abrirCarpeta(carpeta) });
+  } catch (e) {
+    mostrarError(hechas ? new Error(`Se guardaron ${hechas} de ${paginas.length} imágenes y después falló: ${e.message}`) : e);
+  } finally { propio?.destroy(); estado.ocupado = false; document.body.classList.remove('ocupado'); }
+}
 
 // ---------- Organizar páginas ----------
 const ctxOrganizador = {
@@ -602,6 +726,7 @@ const mascota = new Mascota({ el, api, aviso, dialogo, pestana: () => estado.act
   guardarPref: (k, v) => { estado.prefs[k] = v; return api.guardarPref(k, v); }, preferencias: () => ajustesIA() });
 const herramientas = new Herramientas({ el, icono, aviso, comentarios, edicion, mascota, pestana: () => estado.activa, prefs: () => estado.prefs, a: {
   organizando: () => !!estado.organizador, crearDesdeImagenes: () => crearDesdeImagenes(), unirVarios: () => unirVarios(), exportar: t => exportar(t),
+  unirAbiertas: () => unirAbiertas(), hayVarias: () => estado.pestanas.length > 1, exportarImagenes: () => exportarImagenes(),
   officeAPdf: async () => { for (const r of (await api.elegirPdf(true)).filter(esOffice)) await abrirOffice(r); },
   editar: () => { if (!edicion.activo) editar(); }, organizar: () => alternarOrganizador(), ocr: o => ocr(o),
   resumir: () => iaLocal(), preguntar: () => iaLocal({ resumir: false }),
@@ -726,6 +851,7 @@ function listaDePestanas(boton) {
     { titulo: `${estado.pestanas.length} documentos abiertos` },
     ...estado.pestanas.map(p => ({ t: p.nombre + (modificada(p) ? ' (sin guardar)' : ''), check: p === actual, tip: p.ruta || '', f: () => activar(p) })),
     '-',
+    { t: 'Unir todas en un PDF nuevo…', off: estado.pestanas.length < 2, f: unirAbiertas },
     { t: 'Cerrar todas menos la actual', off: estado.pestanas.length < 2, f: async () => { for (const p of estado.pestanas.filter(x => x !== actual)) await cerrar(p); } }
   ], r.left, r.bottom + 4, boton);
 }
@@ -1266,6 +1392,7 @@ function definirMenus() {
       { t: 'Abrir…', a: 'Ctrl+O', f: abrirDialogo },
       { t: 'Crear PDF desde imágenes…', f: crearDesdeImagenes },
       { t: 'Unir varios PDF en uno…', f: unirVarios },
+      { t: 'Unir los documentos abiertos en uno…', f: unirAbiertas, off: estado.pestanas.length < 2 },
       { titulo: 'Recientes', recientes: true },
       '-',
       { t: 'Guardar', a: 'Ctrl+S', f: () => guardar(), off: !hay },
@@ -1279,6 +1406,7 @@ function definirMenus() {
       { t: 'Imprimir…', a: 'Ctrl+P', f: imprimir, off: !hay },
       { t: 'Guardar como Word (.docx)…', f: () => exportar('docx'), off: !hay },
       { t: 'Guardar como Excel (.xlsx)…', f: () => exportar('xlsx'), off: !hay },
+      { t: 'Guardar como imágenes (PNG o JPG)…', f: exportarImagenes, off: !hay },
       '-',
       { t: 'Proteger con contraseña…', f: protegerDialogo, off: !hay },
       { t: 'Quitar la contraseña', f: () => cambiarProteccion(estado.activa, null, 'Listo. Al guardar (Ctrl+S) queda sin contraseña ni restricciones.'), off: !estado.activa?.proteccion },
@@ -1340,6 +1468,7 @@ function definirMenus() {
       { t: 'Insertar página en blanco', f: () => { const pos = actual0(); aplicar(b => ops.insertarBlanco(b, pos), { mensaje: 'Página en blanco insertada', pagina: pos + 2 }); }, off: !hay },
       { t: 'Extraer páginas…', f: extraerDialogo, off: !hay },
       '-',
+      { t: 'Unir los documentos abiertos en uno nuevo…', f: unirAbiertas, off: estado.pestanas.length < 2 },
       { t: 'Unir con otros PDF…', f: async () => { const r = await api.elegirPdf(); if (r.length) { const otros = await Promise.all(r.map(x => api.leerBytes(x))); const n = visor().total; aplicar(b => ops.insertarDesde(b, otros, n - 1), { mensaje: 'Documentos agregados al final', pagina: n + 1 }); } }, off: !hay },
       { t: 'Separar documento…', f: () => separarDocumento(ctxOrganizador, estado.activa), off: !hay }
     ],
@@ -1370,6 +1499,7 @@ function definirMenus() {
       '-',
       { t: 'Guardar como Word (.docx)…', f: () => exportar('docx'), off: !hay },
       { t: 'Guardar como Excel (.xlsx)…', f: () => exportar('xlsx'), off: !hay },
+      { t: 'Guardar como imágenes (PNG o JPG)…', f: exportarImagenes, off: !hay },
       { t: 'Crear PDF desde Word, Excel o PowerPoint…', f: async () => { for (const r of (await api.elegirPdf(true)).filter(esOffice)) await abrirOffice(r); } }
     ],
     Asistente: [
@@ -1746,7 +1876,7 @@ function armarSoltar() {
   speechSynthesis.getVoices();
   mostrarVistas();
   firmas.cargar().catch(e => console.error(e));
-  if (api.prueba) window.pdfproPrueba = { iaLocal, leerArea, verRecorrido, estado, firmas, comentarios, mascota, edicion, ocr, aplicar, abrirMenu, imprimir, preferencias, ajustesIA, censurar, repetir: c => repetirHaciaAbajo({ el, dialogo, api, aviso, cambiarComentarios }, estado.activa, c), copiaEditable, comprimirDoc, repararDoc, quitarBlancas, numerarDoc, propiedadesDoc, reabrirCerrada, buscarComando, cerrar, guardar, pegar, menuContextual, enviarInforme, compararOriginal };
+  if (api.prueba) window.pdfproPrueba = { iaLocal, leerArea, verRecorrido, estado, firmas, comentarios, mascota, edicion, ocr, aplicar, abrirMenu, imprimir, preferencias, ajustesIA, censurar, repetir: c => repetirHaciaAbajo({ el, dialogo, api, aviso, cambiarComentarios }, estado.activa, c), copiaEditable, comprimirDoc, repararDoc, quitarBlancas, unirAbiertas, exportarImagenes, abrirRutas, numerarDoc, propiedadesDoc, reabrirCerrada, buscarComando, cerrar, guardar, pegar, menuContextual, enviarInforme, compararOriginal };
   api.interfazLista(); // cierra la pantalla de carga
   vigilarRecuperacion();
 })();

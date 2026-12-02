@@ -13,9 +13,11 @@ export class Herramientas {
       ['Crear y convertir', [
         { t: 'Crear PDF desde imágenes', d: 'Fotos o escaneos (JPG, PNG, HEIC…) en un PDF', ic: ic.imagen, f: a.crearDesdeImagenes },
         { t: 'Unir varios PDF', d: 'Juntar archivos en uno solo', ic: ic.unir, f: a.unirVarios },
+        { t: 'Unir los documentos abiertos', d: 'Todas las pestañas en un PDF nuevo', ic: ic.unir, f: a.unirAbiertas, off: !a.hayVarias() },
         { t: 'Word, Excel o PowerPoint a PDF', d: 'Abre el archivo convertido', ic: ic.word, f: a.officeAPdf },
         { t: 'Convertir a Word', d: 'Para seguir editando en Word', ic: ic.word, f: () => a.exportar('docx'), off: !hay },
-        { t: 'Convertir a Excel', d: 'Las tablas pasan a planilla', ic: ic.organizar, f: () => a.exportar('xlsx'), off: !hay }]],
+        { t: 'Convertir a Excel', d: 'Las tablas pasan a planilla', ic: ic.organizar, f: () => a.exportar('xlsx'), off: !hay },
+        { t: 'Guardar como imágenes', d: 'Cada página en PNG o JPG, con la calidad que elijas', ic: ic.imagen, f: a.exportarImagenes, off: !hay }]],
       ['Editar', [
         { t: 'Editar texto e imágenes', d: 'Cambiar lo que dice el PDF', ic: ic.editar, f: a.editar, activo: edicion.activo, off: !hay },
         { t: 'Organizar páginas', d: 'Mover, girar, borrar, insertar, separar', ic: ic.organizar, f: a.organizar, off: !p?.visor?.doc },
