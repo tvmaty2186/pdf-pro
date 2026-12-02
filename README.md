@@ -30,8 +30,9 @@ Los editores de PDF de siempre (Acrobat incluido) tratan cada renglón como una 
 - **Firmar** con tu firma o sello guardados, con un clic. La foto de la firma se limpia sola (sin fondo).
 - **Asistente de IA** (Claude, Gemini o **sin internet**, con un modelo que corre en tu PC): completa formularios con tus datos, aprende de tus ejemplos, resume y responde preguntas. El resumen se guarda como Word o PDF, y trabaja en segundo plano mientras seguís usando el programa.
 - **Reconocer texto (OCR)** con PaddleOCR, sin internet: marcás una parte de un escaneo o una foto y copiás su texto, con tildes y eñes.
-- **Organizar páginas**: mover, girar, borrar, insertar, separar, unir varios PDF.
+- **Organizar páginas**: mover, girar, borrar, insertar, separar, unir varios PDF. **Unir los documentos abiertos**: todas las pestañas en un PDF nuevo, eligiendo cuáles y en qué orden.
 - **Comprimir, numerar, quitar hojas en blanco, reparar, censurar** (borra de verdad), proteger con contraseña.
+- **Guardar como imágenes** (PNG o JPG), eligiendo la calidad: 72, 150, 300, 600 ppp o la que quieras.
 - **Pasar a Word y Excel**, y crear PDF desde fotos, Word, Excel o PowerPoint.
 - **Copia editable de un PDF con firma digital**.
 - Buscar cualquier comando con **Ctrl+K**, leer en voz alta, modo oscuro, actualizaciones automáticas.

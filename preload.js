@@ -47,6 +47,7 @@ contextBridge.exposeInMainWorld('pdfpro', {
   elegirCarpeta: carpeta => ipcRenderer.invoke('elegir-carpeta', carpeta),
   elegirImagenes: () => ipcRenderer.invoke('elegir-imagenes'),
   rutaLibre: (carpeta, nombre) => ipcRenderer.invoke('ruta-libre', carpeta, nombre),
+  guardarImagen: (carpeta, nombre, formato, datos, ppp) => ipcRenderer.invoke('guardar-imagen', carpeta, nombre, formato, datos, ppp),
   abrirCarpeta: carpeta => ipcRenderer.invoke('abrir-carpeta', carpeta),
   sinGuardar: n => ipcRenderer.invoke('sin-guardar', n),
   portapapelesEscribir: datos => ipcRenderer.invoke('portapapeles-escribir', datos),
